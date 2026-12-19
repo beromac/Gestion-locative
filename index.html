@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gestion locative</title>
+  <meta name="theme-color" content="#0f766e">
+  <meta name="description" content="Planning, rentabilité, factures et impôts de vos locations saisonnières">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Locatif">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Gestion locative</h1>
+    <div class="top-actions">
+      <button id="syncBadge" class="badge off" data-act="tab" data-tab="settings" title="Synchronisation">☁️ Local</button>
+      <button class="icon-btn" data-act="tab" data-tab="settings" aria-label="Réglages">⚙️</button>
+    </div>
+  </header>
+
+  <main id="main"></main>
+
+  <nav id="nav" aria-label="Navigation">
+    <button data-act="tab" data-tab="planning"><span>📅</span>Planning</button>
+    <button data-act="tab" data-tab="apts"><span>🏠</span>Biens</button>
+    <button data-act="tab" data-tab="expenses"><span>💶</span>Dépenses</button>
+    <button data-act="tab" data-tab="docs"><span>🧾</span>Documents</button>
+    <button data-act="tab" data-tab="tax"><span>🏛️</span>Impôts</button>
+    <button data-act="tab" data-tab="stats"><span>📈</span>Stats</button>
+  </nav>
+
+  <div id="modalRoot"></div>
+  <div id="toast" role="status"></div>
+
+  <script src="vendor/chart.umd.js"></script>
+  <script src="logic.js"></script>
+  <script src="holidays.js"></script>
+  <script src="sync.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
