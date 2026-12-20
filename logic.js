@@ -35,6 +35,11 @@
   };
   L.isRevenue = b => b.status !== 'blocked' && b.status !== 'option';
 
+  /* ---------- Paiements (acomptes, solde, caution) ---------- */
+  L.paySum = it => (it.payments || []).filter(p => p.kind !== 'caution').reduce((s, p) => s + num(p.amount), 0);
+  L.cautionSum = it => (it.payments || []).filter(p => p.kind === 'caution').reduce((s, p) => s + num(p.amount), 0);
+  L.payState = (paid, total) => total <= 0 ? 'none' : paid >= total - 0.005 ? 'paid' : paid > 0 ? 'partial' : 'unpaid';
+
   /* ---------- Catégories de dépenses ---------- */
   L.CATS = {
     travaux:   { label: 'Travaux / rénovation', capital: true, years: 15 },
@@ -138,7 +143,7 @@
       });
       r.interest = L.loanYear(a, year).interest;
       r.amort = L.amortYear(S, a, year);
-      const before = r.recettes - r.charges - r.interest;
+      const before = r.recettes - r.fees - r.charges - r.interest;
       r.amortDed = Math.min(r.amort, Math.max(0, before));
       r.amortReport = r.amort - r.amortDed;
       r.resultReel = before - r.amortDed;
@@ -163,6 +168,65 @@
     tot.taxReel = Math.max(0, tot.resultReel) * rate;
     tot.rate = rate;
     return { rows, tot };
+  };
+
+
+  /* ---------- Seuils & comparaison de statuts (foyer, tous appartements) ---------- */
+  L.TH = { lmp: 23000, tvaFranchise: 85000, tvaTolerance: 93500, isReduced: 42500, isRateLow: 0.15, isRateHigh: 0.25, pfu: 0.314 };
+  L.settingsDefaults = { otherIncome: 0, ssiRate: 40, accReal: 600, corpCost: 1800, payout: 100 };
+  const sv = (st, k) => (st[k] === undefined || st[k] === '' || st[k] === null) ? L.settingsDefaults[k] : num(st[k]);
+
+  L.thresholds = (S, year) => {
+    const st = S.settings || {}, T = L.taxYear(S, year), t = T.tot, th = t.th, other = sv(st, 'otherIncome');
+    const rec = t.recettes;
+    const out = [];
+    if (t.recNon > 0 || t.recClasse === 0) out.push({ k: 'microNC', label: 'Micro-BIC · meublé non classé (plafond)', val: t.recNon, max: th.nonClasse, note: 'Au-delà : régime réel obligatoire l’année suivante.' });
+    if (t.recClasse > 0) out.push({ k: 'microC', label: 'Micro-BIC · meublé classé (plafond)', val: t.recClasse, max: th.classe, note: 'Au-delà : régime réel obligatoire.' });
+    out.push({ k: 'lmp', label: 'Statut LMP / affiliation sociale (23 000 €)', val: rec, max: L.TH.lmp,
+      note: rec > L.TH.lmp ? (rec > other ? 'Seuil dépassé et recettes > autres revenus d’activité du foyer : vous relevez du statut LMP.' : 'Seuil dépassé mais recettes ≤ autres revenus d’activité : LMNP sur le plan fiscal (selon les sources, affiliation sociale possible).') : 'Sous le seuil : LMNP.' });
+    out.push({ k: 'tva', label: 'Franchise de TVA hébergement (85 000 €)', val: rec, max: L.TH.tvaFranchise, note: 'Ne concerne que la para-hôtellerie (ménage, linge, petit-déjeuner, accueil : 3 services sur 4). Seuil majoré : 93 500 €.' });
+    return out;
+  };
+
+  L.compareStatus = (S, year) => {
+    const st = S.settings || {}, T = L.taxYear(S, year), t = T.tot;
+    const tmi = num(st.tmi) / 100, ps = num(st.ps) / 100, ssi = sv(st, 'ssiRate') / 100;
+    const other = sv(st, 'otherIncome'), accReal = sv(st, 'accReal'), corpCost = sv(st, 'corpCost'), payout = sv(st, 'payout') / 100;
+    const rec = t.recettes;
+    const pre = rec - t.fees - t.charges - t.interest; // cash avant impôt (hors remboursement du capital)
+    const social = rec > L.TH.lmp ? ssi : ps;
+    const rows = [];
+
+    // 1. LMNP micro-BIC
+    const microTax = t.baseMicro * (tmi + social);
+    rows.push({ key: 'micro', label: 'LMNP · micro-BIC', applicable: t.microEligible, why: t.microEligible ? '' : 'plafond dépassé',
+      base: t.baseMicro, ir: t.baseMicro * tmi, soc: t.baseMicro * social, other: 0, tax: microTax, net: pre - microTax });
+
+    // 2. LMNP réel
+    const beforeR = pre - accReal, amortDed = Math.min(t.amort, Math.max(0, beforeR)), resR = beforeR - amortDed;
+    const rIr = Math.max(0, resR) * tmi, rSoc = Math.max(0, resR) * social;
+    rows.push({ key: 'reel', label: 'LMNP · régime réel', applicable: true, why: '',
+      base: Math.max(0, resR), ir: rIr, soc: rSoc, other: accReal, tax: rIr + rSoc + accReal, net: pre - accReal - rIr - rSoc,
+      extra: t.amort - amortDed > 0 ? 'Amortissements reportés : ' + Math.round(t.amort - amortDed) + ' €' : '' });
+
+    // 3. LMP (de plein droit si > 23 000 € et > autres revenus d'activité)
+    const lmpOk = rec > L.TH.lmp && rec > other;
+    const resL = pre - accReal - t.amort, lIr = resL * tmi, lSoc = Math.max(0, resL) * ssi;
+    rows.push({ key: 'lmp', label: 'LMP (loueur professionnel)', applicable: lmpOk, why: lmpOk ? '' : (rec <= L.TH.lmp ? 'recettes ≤ 23 000 €' : 'recettes ≤ autres revenus d’activité'),
+      base: resL, ir: lIr, soc: lSoc, other: accReal, tax: lIr + lSoc + accReal, net: pre - accReal - lIr - lSoc,
+      extra: resL < 0 ? 'Déficit imputable sur le revenu global (économie d’impôt incluse)' : '' });
+
+    // 4. Société à l'IS (SCI à l'IS, SAS, SARL…) : tous les biens dans la société
+    const resC = pre - corpCost - t.amort;
+    const is = resC > 0 ? Math.min(resC, L.TH.isReduced) * L.TH.isRateLow + Math.max(0, resC - L.TH.isReduced) * L.TH.isRateHigh : 0;
+    const div = Math.max(0, resC - is) * payout, pfu = div * L.TH.pfu;
+    rows.push({ key: 'corp', label: 'Société à l’IS', applicable: true, why: '',
+      base: Math.max(0, resC), ir: is, soc: pfu, other: corpCost, tax: is + pfu + corpCost, net: pre - corpCost - is - pfu,
+      isCorp: true, extra: resC < 0 ? 'Déficit reportable sur les exercices suivants' : '' });
+
+    const ok = rows.filter(r => r.applicable);
+    const best = ok.length ? ok.reduce((a, b) => (b.net > a.net ? b : a)) : null;
+    return { rows, best, pre, social, ssi, rec, other, lmpOk, thresholds: L.thresholds(S, year) };
   };
 
   /* ---------- Rentabilité d'un appartement ---------- */
@@ -231,7 +295,7 @@
   };
 
   /* ---------- Fusion de données (synchronisation) ---------- */
-  L.COLLS = ['apartments', 'bookings', 'expenses', 'documents'];
+  L.COLLS = ['apartments', 'bookings', 'expenses', 'documents', 'files'];
   L.merge = (a, b) => {
     const out = Object.assign({}, a);
     L.COLLS.forEach(k => {

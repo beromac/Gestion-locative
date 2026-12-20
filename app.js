@@ -10,8 +10,8 @@
 
   /* ---------- État & persistance ---------- */
   const blank = () => ({
-    v: 1, apartments: [], bookings: [], expenses: [], documents: [],
-    settings: { updatedAt: 0, owner: {}, colorMode: 'apt', tmi: 30, ps: 17.2 }
+    v: 1, apartments: [], bookings: [], expenses: [], documents: [], files: [],
+    settings: { updatedAt: 0, owner: {}, colorMode: 'apt', tmi: 30, ps: 18.6 }
   });
   function load() {
     try { return Object.assign(blank(), JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { return blank(); }
@@ -63,7 +63,7 @@
   const now = new Date();
   const ui = {
     tab: 'planning', month: { y: now.getFullYear(), m: now.getMonth() }, aptFilter: 'all',
-    zones: { A: true, B: true, C: true }, year: now.getFullYear(), expApt: 'all', docType: 'all'
+    zones: { A: true, B: true, C: true }, year: now.getFullYear(), expApt: 'all', docType: 'all', docsView: 'docs', fileApt: 'all'
   };
   let charts = [];
   let modalOpen = false, pendingRender = false;
@@ -131,7 +131,7 @@
       }).join('')}
       ${items.map(it => {
         const a = aptById(it.b.aptId);
-        const label = (a ? a.name : '?') + (it.b.guest ? ' · ' + it.b.guest : '');
+        const label = payMark(it.b) + (a ? a.name : '?') + (it.b.guest ? ' · ' + it.b.guest : '');
         return `<div class="bar ${it.b.status === 'option' ? 'option' : ''} ${it.b.status === 'blocked' ? 'blocked' : ''} ${it.cl ? 'cl' : ''} ${it.cr ? 'cr' : ''}" data-act="editBooking" data-id="${it.b.id}"
           style="top:${24 + it.lane * 19}px;left:calc(${it.col} * 100% / 7 + 2px);width:calc(${it.span} * 100% / 7 - 4px);background:${bookingColor(it.b)}" title="${esc(label)}">${esc(label)}</div>`;
       }).join('')}</div>`;
@@ -144,18 +144,19 @@
     html += `<div class="legend">
       <div class="chips">${['A', 'B', 'C'].map(z => `<button class="chip ${ui.zones[z] ? 'on' : ''}" data-act="toggleZone" data-z="${z}"><span class="zbadge z${z}">${z}</span>Vacances zone ${z}</button>`).join('')}</div>
       ${per.length ? per.map(p => `<div class="row">${p.zs.map(z => `<span class="zbadge z${z}">${z}</span>`).join('')}<span><b>${esc(p.n)}</b> · ${fshort(p.s)} → ${fshort(L.addDays(p.e, -1))}</span></div>`).join('') : '<div class="muted small">Pas de vacances scolaires ce mois-ci.</div>'}
-      <div class="muted small">Couleur des jetons : ${S.settings.colorMode === 'zone' ? 'selon la zone de l’appartement' : 'selon l’appartement'} (modifiable dans Réglages). Appuyez sur un jour pour ajouter une location.</div>
+      <div class="muted small">Couleur des jetons : ${S.settings.colorMode === 'zone' ? 'selon la zone de l’appartement' : 'selon l’appartement'} (modifiable dans Réglages). Appuyez sur un jour pour ajouter une location. Jetons : ● payée · ◐ acompte versé · ○ rien encaissé.</div>
     </div>`;
 
     // Résumé du mois
     let nights = 0, rev = 0;
     bks.filter(L.isRevenue).forEach(b => { nights += L.nightsInRange(b, mFrom, mTo); rev += L.shareInRange(b, num(b.gross), mFrom, mTo); });
     const nA = ui.aptFilter === 'all' ? A.length : 1;
+    let due = 0; bks.forEach(b => { if (b.status === 'confirmed') due += Math.max(0, num(b.gross) - L.paySum(b)); });
     html += `<div class="kpis" style="margin-top:12px">
       <div class="kpi"><small>Nuits louées</small><b>${nights}</b></div>
       <div class="kpi"><small>Occupation</small><b>${pct(nights / (dim * nA))}</b></div>
       <div class="kpi"><small>Revenus du mois</small><b>${fmt(rev)}</b></div>
-      <div class="kpi"><small>Prix moyen / nuit</small><b>${nights ? fmt(rev / nights) : '–'}</b></div></div>
+      <div class="kpi"><small>Reste à encaisser</small><b class="${due > 0.5 ? 'neg' : 'pos'}">${fmt(due)}</b></div></div>
     <button class="fab" data-act="newBooking" aria-label="Ajouter une location">+</button>`;
     return html;
   }
@@ -212,7 +213,7 @@
       <h3>Dépenses par catégorie</h3>
       <table class="t">${Object.keys(byCat).map(k => `<tr><td>${esc(L.CATS[k] ? L.CATS[k].label : k)}</td><td class="r">${fmt(byCat[k])}</td></tr>`).join('') || '<tr><td class="muted">Aucune dépense</td></tr>'}</table>
       <h3>Locations (${bks.length})</h3>
-      ${bks.slice(0, 10).map(b => `<div class="list-item" data-act="editBooking" data-id="${b.id}"><i class="dot" style="background:${bookingColor(b)}"></i><div class="grow"><div>${fshort(b.start)} → ${fshort(b.end)} · ${L.nights(b)} nuits</div><div class="muted small">${esc(b.guest || '')} ${esc(b.platform || '')}</div></div><b>${b.status === 'blocked' ? '–' : fmt(num(b.gross))}</b></div>`).join('') || '<div class="muted small">Aucune location.</div>'}
+      ${bks.slice(0, 10).map(b => `<div class="list-item" data-act="editBooking" data-id="${b.id}"><i class="dot" style="background:${bookingColor(b)}"></i><div class="grow"><div>${fshort(b.start)} → ${fshort(b.end)} · ${L.nights(b)} nuits</div><div class="muted small">${esc(b.guest || '')} ${esc(b.platform || '')}</div></div><div class="right"><b>${b.status === 'blocked' ? '–' : fmt(num(b.gross))}</b>${b.status === 'confirmed' && num(b.gross) - L.paySum(b) > 0.5 ? `<div class="small neg">reste ${fmt(num(b.gross) - L.paySum(b))}</div>` : ''}</div></div>`).join('') || '<div class="muted small">Aucune location.</div>'}
       <div class="row wrap" style="margin-top:14px">
         <button class="btn" data-act="newBookingFor" data-id="${a.id}">+ Location</button>
         <button class="btn" data-act="newExpenseFor" data-id="${a.id}">+ Dépense</button>
@@ -260,7 +261,8 @@
     if (!apts().length) { toast('Ajoutez d’abord un appartement'); return aptForm(); }
     b = Object.assign({}, prefill || {}, b || {});
     const A = apts();
-    const body = `<form data-form="booking" data-id="${b.id || ''}">
+    const fid = b.id || uid();
+    const body = `<form data-form="booking" data-id="${b.id || ''}" data-newid="${fid}">
       <label class="f">Appartement<select name="aptId">${A.map(a => `<option value="${a.id}" ${b.aptId === a.id || (!b.aptId && ui.aptFilter === a.id) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
       <div class="grid2">
         <label class="f">Arrivée<input type="date" name="start" required value="${esc(b.start)}"></label>
@@ -277,6 +279,8 @@
         <label class="f">Taxe de séjour (€)<input name="taxeSejour" inputmode="decimal" value="${esc(b.taxeSejour)}"></label>
       </div>
       <label class="f">Notes<textarea name="notes">${esc(b.notes)}</textarea></label>
+      ${payBlock(b.payments)}
+      ${attBlock('booking', fid)}
       <button class="btn primary" style="width:100%">Enregistrer</button>
       ${b.id ? `<div class="row wrap" style="margin-top:10px"><button type="button" class="btn" data-act="docFromBooking" data-id="${b.id}" data-type="facture">🧾 Facture</button><button type="button" class="btn" data-act="docFromBooking" data-id="${b.id}" data-type="devis">📝 Devis</button><button type="button" class="btn danger" data-act="delBooking" data-id="${b.id}">Supprimer</button></div>` : ''}
     </form>`;
@@ -291,6 +295,7 @@
       const n = L.diffDays(s, e), g = num(f.elements.gross.value);
       el.textContent = n + ' nuit' + (n > 1 ? 's' : '') + (g ? ' · ' + fmt2(g / n) + ' / nuit' : '');
     } else el.textContent = s && e ? '⚠️ Le départ doit être après l’arrivée' : '';
+    updatePaySum();
   }
 
   /* ---------- Dépenses ---------- */
@@ -310,17 +315,19 @@
       ${Object.keys(byCat).map(k => `<div class="row sp small"><span class="muted">${esc(L.CATS[k] ? L.CATS[k].label : k)}</span><span>${fmt(byCat[k])}</span></div>`).join('')}</div>
     <div class="card">${list.map(e => { const a = aptById(e.aptId); return `<div class="list-item" data-act="editExpense" data-id="${e.id}">
       <i class="dot" style="background:${a ? a.color : '#94a3b8'}"></i>
-      <div class="grow"><div>${esc(e.label || (L.CATS[e.cat] || {}).label)}</div><div class="muted small">${fshort(e.date)} · ${esc((L.CATS[e.cat] || {}).label || '')} · ${a ? esc(a.name) : 'Tous les appartements'}</div></div><b>${fmt2(num(e.amount))}</b></div>`; }).join('') || '<div class="muted">Aucune dépense cette année.</div>'}</div>`;
+      <div class="grow"><div>${esc(e.label || (L.CATS[e.cat] || {}).label)}${fileCount('expense', e.id)}</div><div class="muted small">${fshort(e.date)} · ${esc((L.CATS[e.cat] || {}).label || '')} · ${a ? esc(a.name) : 'Tous les appartements'}</div></div><b>${fmt2(num(e.amount))}</b></div>`; }).join('') || '<div class="muted">Aucune dépense cette année.</div>'}</div>`;
   }
   function expenseForm(e, prefill) {
     e = Object.assign({ date: L.today(), cat: 'travaux' }, prefill || {}, e || {});
-    const body = `<form data-form="expense" data-id="${e.id || ''}">
+    const fid = e.id || uid();
+    const body = `<form data-form="expense" data-id="${e.id || ''}" data-newid="${fid}">
       <div class="grid2"><label class="f">Date<input type="date" name="date" required value="${esc(e.date)}"></label>
       <label class="f">Montant (€)<input name="amount" required inputmode="decimal" value="${esc(e.amount)}"></label></div>
       <label class="f">Appartement<select name="aptId"><option value="">Tous les appartements (réparti)</option>${apts().map(a => `<option value="${a.id}" ${e.aptId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
       <label class="f">Catégorie<select name="cat">${Object.keys(L.CATS).map(k => `<option value="${k}" ${e.cat === k ? 'selected' : ''}>${esc(L.CATS[k].label)}</option>`).join('')}</select></label>
       <label class="f">Libellé<input name="label" value="${esc(e.label)}" placeholder="Peinture salon, cuisine, ménage…"></label>
       <label class="f">Fournisseur<input name="supplier" value="${esc(e.supplier)}"></label>
+      ${attBlock('expense', fid)}
       <div class="muted small" style="margin-bottom:10px">Travaux et mobilier sont amortis (régime réel) ; les autres catégories sont déduites l'année même.</div>
       <button class="btn primary" style="width:100%">Enregistrer</button>
       ${e.id ? `<button type="button" class="btn danger" style="margin-top:10px" data-act="delExpense" data-id="${e.id}">Supprimer</button>` : ''}
@@ -335,11 +342,12 @@
     return { ht, vat, ttc: ht + vat };
   };
   function rDocs() {
+    if (ui.docsView === 'files') return rFiles();
     const docs = L.alive(S.documents).filter(d => ui.docType === 'all' || d.type === ui.docType).sort((a, b) => b.date.localeCompare(a.date));
-    return `<div class="row sp"><h2>Devis & factures</h2><div class="row"><button class="btn sm" data-act="newDoc" data-type="devis">+ Devis</button><button class="btn primary sm" data-act="newDoc" data-type="facture">+ Facture</button></div></div>
+    return docsSwitch() + `<div class="row sp"><h2>Devis & factures</h2><div class="row"><button class="btn sm" data-act="newDoc" data-type="devis">+ Devis</button><button class="btn primary sm" data-act="newDoc" data-type="facture">+ Facture</button></div></div>
     <div class="chips">${[['all', 'Tous'], ['facture', 'Factures'], ['devis', 'Devis']].map(([k, l]) => `<button class="chip ${ui.docType === k ? 'on' : ''}" data-act="docFilter" data-id="${k}">${l}</button>`).join('')}</div>
     <div class="card">${docs.map(d => { const a = aptById(d.aptId); return `<div class="list-item" data-act="viewDoc" data-id="${d.id}">
-      <div class="grow"><div class="bold">${esc(d.number)} <span class="tag ${d.status === 'payé' || d.status === 'accepté' ? 'ok' : ''}">${esc(d.status)}</span></div>
+      <div class="grow"><div class="bold">${esc(d.number)}${fileCount('doc', d.id)} <span class="tag ${d.status === 'payé' || d.status === 'accepté' ? 'ok' : d.status === 'partiel' ? 'warn' : ''}">${esc(d.status)}</span></div>
       <div class="muted small">${fdate(d.date)} · ${esc(d.client && d.client.name || '')} ${a ? '· ' + esc(a.name) : ''}</div></div><b>${fmt2(docTotals(d).ttc)}</b></div>`; }).join('') || '<div class="muted">Aucun document. Créez-en un ici ou depuis une location du planning.</div>'}</div>`;
   }
   function nextNumber(type, date) {
@@ -354,8 +362,9 @@
   }
   function docForm(d, prefill) {
     d = Object.assign({ type: 'facture', date: L.today(), status: 'brouillon', vat: 0, lines: [{ label: '', qty: 1, price: '' }], client: {} }, prefill || {}, d || {});
+    const fid = d.id || uid();
     const owner = S.settings.owner || {};
-    const body = `<form data-form="doc" data-id="${d.id || ''}">
+    const body = `<form data-form="doc" data-id="${d.id || ''}" data-newid="${fid}">
       <div class="grid2"><label class="f">Type<select name="type"><option value="facture" ${d.type === 'facture' ? 'selected' : ''}>Facture</option><option value="devis" ${d.type === 'devis' ? 'selected' : ''}>Devis</option></select></label>
       <label class="f">Date<input type="date" name="date" value="${esc(d.date)}" required></label></div>
       <label class="f">Appartement<select name="aptId"><option value="">–</option>${apts().map(a => `<option value="${a.id}" ${d.aptId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
@@ -366,14 +375,17 @@
       <fieldset class="lines"><legend>Lignes</legend><div id="lines">${d.lines.map(lineRow).join('')}</div>
         <button type="button" class="btn sm" data-act="addLine" style="margin-bottom:8px">+ Ligne</button></fieldset>
       <div class="grid2"><label class="f">TVA (%) — 0 si non applicable<input name="vat" inputmode="decimal" value="${esc(d.vat)}"></label>
-      <label class="f">Statut<select name="status">${['brouillon', 'envoyé', 'accepté', 'payé'].map(s => `<option ${d.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label></div>
+      <label class="f">Statut<select name="status">${['brouillon', 'envoyé', 'accepté', 'partiel', 'payé'].map(s => `<option ${d.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label></div>
+      <label class="f">Acompte demandé (%) — pour un devis<input name="depositPct" inputmode="decimal" value="${esc(d.depositPct)}"></label>
+      ${payBlock(d.payments)}
+      ${attBlock('doc', fid)}
       <label class="f">Mentions / conditions<textarea name="notes">${esc(d.notes != null ? d.notes : 'Paiement par virement. TVA non applicable, art. 293 B du CGI.')}</textarea></label>
       <div id="docTotal" class="bold right" style="margin-bottom:10px"></div>
       <button class="btn primary" style="width:100%">Enregistrer</button>
       ${!owner.name ? '<div class="note">Complétez vos coordonnées (nom, adresse, SIRET) dans Réglages pour qu’elles apparaissent sur les documents.</div>' : ''}
     </form>`;
     openModal(d.id ? 'Modifier ' + d.number : 'Nouveau document', body);
-    updateDocTotal();
+    updateDocTotal(); updatePaySum();
   }
   function readDocForm(f) {
     const fd = new FormData(f);
@@ -398,6 +410,8 @@
       ${d.lines.map(l => `<tr><td>${esc(l.label)}</td><td class="r">${num(l.qty)}</td><td class="r">${fmt2(num(l.price))}</td><td class="r">${fmt2(num(l.qty) * num(l.price))}</td></tr>`).join('')}
       </tbody></table>
       <div class="right">Total HT : ${fmt2(t.ht)}<br>TVA (${num(d.vat)} %) : ${fmt2(t.vat)}<br><b style="font-size:16px">Total TTC : ${fmt2(t.ttc)}</b></div>
+      ${(d.payments || []).some(p => p.kind !== 'caution') ? `<div class="right" style="margin-top:6px">${d.payments.filter(p => p.kind !== 'caution').map(p => `${KINDS[p.kind] || 'Paiement'} reçu le ${fdate(p.date)}${p.method ? ' (' + esc(p.method) + ')' : ''} : − ${fmt2(num(p.amount))}`).join('<br>')}<br><b>Reste à payer : ${fmt2(Math.max(0, t.ttc - L.paySum(d)))}</b></div>` : ''}
+      ${!isF && num(d.depositPct) > 0 ? `<div class="right" style="margin-top:6px"><b>Acompte à la commande (${num(d.depositPct)} %) : ${fmt2(t.ttc * num(d.depositPct) / 100)}</b></div>` : ''}
       ${!isF ? '<p style="margin-top:20px">Bon pour accord, date et signature :</p><div style="height:50px"></div>' : ''}
       <p style="margin-top:16px;white-space:pre-line">${esc(d.notes || '')}</p>
       ${isF && o.iban ? `<p>IBAN : ${esc(o.iban)}</p>` : ''}</div>`;
@@ -417,7 +431,7 @@
     const lines = [{ label: `Séjour du ${fdate(b.start)} au ${fdate(b.end)} (${n} nuit${n > 1 ? 's' : ''}) — ${a ? a.name : ''}`, qty: n, price: n ? Math.round((g - cl) / n * 100) / 100 : 0 }];
     if (cl) lines.push({ label: 'Frais de ménage', qty: 1, price: cl });
     closeModal(true);
-    docForm(null, { type, aptId: b.aptId, bookingId: b.id, client: { name: b.guest || '' }, lines });
+    docForm(null, { type, aptId: b.aptId, bookingId: b.id, client: { name: b.guest || '' }, lines, payments: (b.payments || []).filter(p => p.kind !== 'caution') });
   }
 
   /* ---------- Impôts ---------- */
@@ -440,6 +454,7 @@
       <div class="note ${tot.recettes ? 'ok' : ''}">${tot.recettes ? `Sur ces chiffres, le régime <b>${best === 'micro' ? 'micro-BIC' : 'réel'}</b> semble le plus avantageux (écart ≈ ${fmt(Math.abs(tot.taxMicro - tot.taxReel))}).` : 'Aucune recette enregistrée cette année.'}</div>
       ${!tot.microEligible ? `<div class="note">⚠️ Plafonds micro-BIC dépassés (non classés ${fmt(tot.recNon)} / ${fmt(tot.th.nonClasse)} ; classés ${fmt(tot.recClasse)} / ${fmt(tot.th.classe)}) : le régime réel s’impose.</div>` : `<div class="small muted">Plafonds micro-BIC ${yr} : ${fmt(tot.th.nonClasse)} (non classé, abattement 30 %) · ${fmt(tot.th.classe)} (classé, abattement 50 %). Recettes : non classé ${fmt(tot.recNon)}, classé ${fmt(tot.recClasse)}.</div>`}
       ${tot.amortReport > 0 ? `<div class="small muted">Amortissements non déductibles cette année (reportables) : ${fmt(tot.amortReport)}.</div>` : ''}</div>
+    ${statusCards(yr)}
     <div class="card"><h3 style="margin-top:0">À préparer / à payer</h3>
       <table class="t">
         <tr><td>Taxe de séjour collectée</td><td class="r">${fmt(tot.taxeSejour)}</td></tr>
@@ -453,6 +468,33 @@
         <li><b>Taxe foncière</b> : automne. <b>Prélèvements sociaux</b> : inclus dans l’avis d’impôt de ${yr + 1}.</li>
         <li><b>Numéro d’enregistrement</b> de la location et limite de 120 nuits/an (résidence principale) selon votre commune.</li>
         <li>Conservez factures de travaux, mobilier et relevés Airbnb : indispensables au régime réel.</li></ul></div>`;
+  }
+  function statusCards(yr) {
+    const C = L.compareStatus(S, yr), st = S.settings;
+    const bar = th => {
+      const p = th.max > 0 ? th.val / th.max : 0, w = Math.min(100, p * 100), over = p > 1, warn = p > 0.8;
+      const col = over ? 'var(--danger)' : warn ? 'var(--warn)' : 'var(--ok)';
+      return `<div style="margin:10px 0"><div class="row sp small"><span>${esc(th.label)}</span><b style="color:${col}">${fmt(th.val)} / ${fmt(th.max)}</b></div>
+        <div style="height:8px;background:var(--soft);border-radius:99px;overflow:hidden;margin:4px 0"><div style="width:${w}%;height:100%;background:${col}"></div></div>
+        <div class="muted small">${over ? '⚠️ Seuil atteint. ' : warn ? 'Bientôt atteint (' + Math.round(p * 100) + ' %). ' : ''}${esc(th.note)}</div></div>`;
+    };
+    const rows = C.rows;
+    return `<div class="card"><h3 style="margin-top:0">Seuils ${yr}</h3>${C.thresholds.map(bar).join('')}
+      <div class="small muted">Prochain palier côté société : 42 500 € de bénéfice (IS à 15 % puis 25 %).</div></div>
+    <div class="card"><h3 style="margin-top:0">LMNP, LMP ou société ? (revenus ${yr})</h3>
+      ${C.rec <= 0 ? '<div class="muted">Ajoutez des locations pour comparer.</div>' : `
+      <div style="overflow:auto"><table class="t"><tr><th>Statut</th><th class="r">Base imposable</th><th class="r">Impôt + cotis.</th><th class="r">Net en poche</th></tr>
+      ${rows.map(r => `<tr style="${r.applicable ? '' : 'opacity:.5'}${C.best === r ? ';background:var(--soft)' : ''}"><td>${esc(r.label)}${C.best === r ? ' ✅' : ''}${r.applicable ? '' : `<div class="muted small">non applicable : ${esc(r.why)}</div>`}${r.extra ? `<div class="muted small">${esc(r.extra)}</div>` : ''}</td>
+        <td class="r">${fmt(r.base)}</td><td class="r">${fmt(r.tax)}</td><td class="r bold">${fmt(r.net)}</td></tr>`).join('')}</table></div>
+      ${C.best ? `<div class="note ok">Sur ces hypothèses, <b>${esc(C.best.label)}</b> laisse le plus de trésorerie nette (${fmt(C.best.net)}). Écart avec le suivant : ${fmt(C.best.net - rows.filter(r => r.applicable && r !== C.best).reduce((m, r) => Math.max(m, r.net), -Infinity))}.</div>` : ''}
+      <div class="small muted">Net en poche = recettes − commissions − charges − intérêts d’emprunt − impôts et cotisations (remboursement du capital exclu). Cotisations sociales : ${(C.social * 100).toFixed(1).replace('.', ',')} % ${C.rec > 23000 ? '(SSI, recettes > 23 000 €)' : '(prélèvements sociaux)'}. Société : IS 15 %/25 % puis dividendes taxés à 31,4 % (flat tax) sur ${num(st.payout === undefined || st.payout === '' ? 100 : st.payout)} % du bénéfice après IS.</div>`}
+      <details style="margin-top:10px"><summary class="bold small">Hypothèses et limites</summary><ul class="small muted" style="padding-left:18px">
+        <li>Tous vos appartements sont regroupés (foyer fiscal ou société unique). Hypothèses modifiables dans Réglages : autres revenus d’activité, taux SSI, frais de comptable.</li>
+        <li><b>LMP</b> : statut de plein droit si recettes &gt; 23 000 € <i>et</i> supérieures aux autres revenus d’activité du foyer. Le déficit s’impute alors sur le revenu global ; plus-values professionnelles.</li>
+        <li><b>Société à l’IS</b> : coûts de création et de comptabilité plus élevés, argent bloqué dans la société tant qu’il n’est pas distribué, plus-value à la revente calculée sur la valeur comptable (amortissements réintégrés). Pas de statut LMNP/LMP dans ce cas. Une SCI « à l’IR » n’a pas d’impôt propre : le calcul LMNP/LMP s’applique à ses associés.</li>
+        <li><b>LMNP</b> : depuis 2025, les amortissements déduits sont réintégrés dans la plus-value à la revente. Micro-BIC non classé : plafond 15 000 € et abattement 30 % ; le taux de 40 % de cotisations SSI est une estimation à ajuster avec votre simulateur Urssaf.</li>
+        <li>TVA : la location meublée classique est exonérée ; elle est due (10 %) si vous fournissez au moins 3 des 4 services hôteliers (petit-déjeuner, ménage régulier, linge, accueil), au-delà de la franchise.</li>
+        <li>Estimation indicative : validez le choix avec un expert-comptable avant de changer de statut.</li></ul></details></div>`;
   }
   function exportCsv() {
     const yr = ui.year, rows = [['Type', 'Date', 'Appartement', 'Libellé', 'Catégorie', 'Montant', 'Frais plateforme', 'Taxe de séjour']];
@@ -548,6 +590,12 @@
       <label class="f">Couleur des jetons<select name="colorMode"><option value="apt" ${st.colorMode !== 'zone' ? 'selected' : ''}>Une couleur par appartement</option><option value="zone" ${st.colorMode === 'zone' ? 'selected' : ''}>Couleur de la zone scolaire (A / B / C)</option></select></label>
       <div class="grid2"><label class="f">Tranche marginale (TMI, %)<select name="tmi">${[0, 11, 30, 41, 45].map(v => `<option ${num(st.tmi) === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="f">Prélèvements sociaux (%)<input name="ps" inputmode="decimal" value="${esc(st.ps)}"></label></div>
+      <h3>Hypothèses pour comparer LMNP / LMP / société</h3>
+      <div class="grid2"><label class="f">Autres revenus d’activité du foyer (€/an : salaires, BIC, BNC…)<input name="otherIncome" inputmode="decimal" value="${esc(st.otherIncome === undefined ? 0 : st.otherIncome)}"></label>
+      <label class="f">Cotisations SSI si LMP (% du bénéfice)<input name="ssiRate" inputmode="decimal" value="${esc(st.ssiRate === undefined ? 40 : st.ssiRate)}"></label>
+      <label class="f">Comptable LMNP réel / LMP (€/an)<input name="accReal" inputmode="decimal" value="${esc(st.accReal === undefined ? 600 : st.accReal)}"></label>
+      <label class="f">Frais annuels de la société (€)<input name="corpCost" inputmode="decimal" value="${esc(st.corpCost === undefined ? 1800 : st.corpCost)}"></label>
+      <label class="f">Part du bénéfice distribuée (%)<input name="payout" inputmode="decimal" value="${esc(st.payout === undefined ? 100 : st.payout)}"></label></div>
       <button class="btn primary">Enregistrer</button></form></div>
     <div class="card"><h3 style="margin-top:0">🎓 Vacances scolaires</h3><p class="small muted">Calendrier A/B/C embarqué${last ? ', mis à jour depuis l’Éducation nationale le ' + new Date(last).toLocaleDateString('fr-FR') : ''}.</p>
       <button class="btn" data-act="refreshHolidays">Mettre à jour (en ligne)</button></div>
@@ -555,8 +603,129 @@
       <button class="btn" data-act="exportJson">Exporter (JSON)</button>
       <label class="btn" style="cursor:pointer">Importer<input type="file" accept="application/json" id="importFile" hidden></label>
       <button class="btn danger" data-act="wipe">Tout effacer</button></div>
-      <p class="small muted">Vos données restent sur le téléphone (et sur votre compte Firebase privé si la synchro est activée).</p></div>`;
+      <p class="small muted">Vos données restent sur le téléphone (et sur votre compte Firebase privé si la synchro est activée). Les justificatifs (PDF/photos) sont stockés sur l’appareil et synchronisés ; l’export JSON ne contient pas les fichiers eux-mêmes.</p></div>`;
   }
+
+  /* ---------- Paiements (acomptes, solde, caution) ---------- */
+  const KINDS = { acompte: 'Acompte', solde: 'Solde', paiement: 'Paiement', caution: 'Caution' };
+  const METHODS = ['Virement', 'Carte', 'Espèces', 'Chèque', 'Plateforme', 'PayPal', 'Autre'];
+  const r2 = n => Math.round(n * 100) / 100;
+  function payMark(b) {
+    if (b.status !== 'confirmed' || num(b.gross) <= 0) return '';
+    const st = L.payState(L.paySum(b), num(b.gross));
+    return st === 'paid' ? '● ' : st === 'partial' ? '◐ ' : '○ ';
+  }
+  function payRow(p) {
+    p = p || {};
+    return `<div class="pay"><input type="date" name="p_date" value="${esc(p.date || L.today())}"><input name="p_amount" inputmode="decimal" placeholder="Montant €" value="${esc(p.amount)}">
+      <select name="p_kind">${Object.keys(KINDS).map(k => `<option value="${k}" ${(p.kind || 'acompte') === k ? 'selected' : ''}>${KINDS[k]}</option>`).join('')}</select>
+      <select name="p_method">${METHODS.map(m => `<option ${p.method === m ? 'selected' : ''}>${m}</option>`).join('')}</select>
+      <button type="button" class="icon-btn x" data-act="delPay" aria-label="Retirer">✕</button></div>`;
+  }
+  function payBlock(payments) {
+    return `<fieldset><legend>Paiements & acomptes</legend><div id="pays">${(payments || []).map(payRow).join('')}</div>
+      <div class="row wrap" style="margin-bottom:8px"><button type="button" class="btn sm" data-act="addPay" data-kind="acompte">+ Acompte</button><button type="button" class="btn sm" data-act="addPay" data-kind="solde">+ Solde</button><button type="button" class="btn sm" data-act="addPay" data-kind="paiement">+ Paiement</button><button type="button" class="btn sm" data-act="addPay" data-kind="caution">+ Caution</button></div>
+      <div id="paySum" class="small bold" style="margin-bottom:8px"></div><div class="muted small" style="margin-bottom:8px">La caution n’est pas comptée dans les revenus.</div></fieldset>`;
+  }
+  function readPays(f) {
+    const fd = new FormData(f), d = fd.getAll('p_date'), a = fd.getAll('p_amount'), k = fd.getAll('p_kind'), m = fd.getAll('p_method');
+    return d.map((x, i) => ({ id: uid(), date: x, amount: num(a[i]), kind: k[i], method: m[i] })).filter(p => p.amount > 0);
+  }
+  function formTotals(f) {
+    const pays = readPays(f);
+    const paid = pays.filter(p => p.kind !== 'caution').reduce((s, p) => s + p.amount, 0);
+    const caution = pays.filter(p => p.kind === 'caution').reduce((s, p) => s + p.amount, 0);
+    const total = f.dataset.form === 'booking' ? num(f.elements.gross.value) : docTotals(readDocForm(f)).ttc;
+    return { paid, caution, total };
+  }
+  function updatePaySum() {
+    const f = $('form[data-form="booking"]') || $('form[data-form="doc"]'), el = $('#paySum');
+    if (!f || !el) return;
+    const t = formTotals(f), rest = Math.max(0, t.total - t.paid);
+    el.innerHTML = `Encaissé ${fmt2(t.paid)} · <span class="${rest > 0.005 ? 'neg' : 'pos'}">Reste ${fmt2(rest)}</span>${t.caution ? ' · Caution ' + fmt2(t.caution) : ''}`;
+  }
+
+  /* ---------- Justificatifs (PDF / photos) ---------- */
+  const sizeLabel = b => b > 1e6 ? (b / 1e6).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round((b || 0) / 1e3)) + ' Ko';
+  const fileCount = (type, id) => { const n = L.alive(S.files).filter(x => x.ownerType === type && x.ownerId === id).length; return n ? ' 📎' + n : ''; };
+  function ownerLabel(m) {
+    const a = aptById(m.aptId); let s = 'Justificatif';
+    if (m.ownerType === 'expense') { const e = S.expenses.find(x => x.id === m.ownerId); s = e ? 'Dépense : ' + (e.label || (L.CATS[e.cat] || {}).label || '') : 'Dépense'; }
+    else if (m.ownerType === 'booking') { const b = bookingById(m.ownerId); s = b ? 'Location ' + fshort(b.start) + ' → ' + fshort(b.end) : 'Location'; }
+    else if (m.ownerType === 'doc') { const d = S.documents.find(x => x.id === m.ownerId); s = d ? d.number : 'Document'; }
+    return s + (a ? ' · ' + a.name : '');
+  }
+  function fileLine(x, full) {
+    return `<div class="list-item" data-act="viewFile" data-id="${x.id}"><span style="font-size:20px">${x.mime === 'application/pdf' ? '📄' : '🖼️'}</span>
+      <div class="grow"><div>${esc(x.name)}</div><div class="muted small">${full ? esc(ownerLabel(x)) + ' · ' : ''}${fdate(x.date)} · ${sizeLabel(x.size)}${x.remote ? ' · ☁️' : ''}</div></div></div>`;
+  }
+  function attList(t, id) {
+    const fl = L.alive(S.files).filter(x => x.ownerType === t && x.ownerId === id);
+    return fl.length ? fl.map(x => fileLine(x)).join('') : '<div class="muted small" style="margin-bottom:8px">Aucun justificatif.</div>';
+  }
+  function attBlock(t, id) {
+    return `<fieldset><legend>Justificatifs (PDF / photo)</legend><div id="att" data-otype="${t}" data-oid="${id}">${attList(t, id)}</div>
+      <div class="row wrap" style="margin-bottom:8px"><label class="btn sm">📷 Prendre une photo<input type="file" accept="image/*" capture="environment" data-att="1"></label>
+      <label class="btn sm">📎 Importer PDF / image<input type="file" accept="application/pdf,image/*" multiple data-att="1"></label></div></fieldset>`;
+  }
+  function refreshAtt() {
+    const box = $('#att'); if (box) box.innerHTML = attList(box.dataset.otype, box.dataset.oid);
+    if (!modalOpen && ui.tab === 'docs' && ui.docsView === 'files') render();
+  }
+  async function addFiles(files, box) {
+    const t = box.dataset.otype, oid = box.dataset.oid, f = box.closest('form');
+    const aptId = (f && f.elements.aptId && f.elements.aptId.value) || '';
+    let ok = 0;
+    for (const file of files) {
+      try {
+        const p = await Files.prepare(file), id = uid();
+        await Files.put(id, p.blob);
+        upsert('files', { id, name: p.name, mime: p.mime, size: p.blob.size, ownerType: t, ownerId: oid, aptId, date: L.today(), remote: false });
+        ok++;
+      } catch (err) { toast(err.message || 'Import impossible'); }
+    }
+    if (ok) { toast(ok + ' justificatif' + (ok > 1 ? 's' : '') + ' ajouté' + (ok > 1 ? 's' : '')); refreshAtt(); if (window.Sync && Sync.syncFiles) Sync.syncFiles(); }
+  }
+  function docsSwitch() {
+    return `<div class="seg"><button class="chip ${ui.docsView !== 'files' ? 'on' : ''}" data-act="docsView" data-id="docs">🧾 Devis & factures</button><button class="chip ${ui.docsView === 'files' ? 'on' : ''}" data-act="docsView" data-id="files">📎 Justificatifs</button></div>`;
+  }
+  function rFiles() {
+    const Ap = apts();
+    const list = L.alive(S.files).filter(x => ui.fileApt === 'all' || x.aptId === ui.fileApt)
+      .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || 0) - (a.updatedAt || 0));
+    const tot = list.reduce((s, x) => s + (x.size || 0), 0);
+    return docsSwitch() + `<div class="row sp"><h2>Justificatifs</h2><button class="btn primary sm" data-act="newFile">+ Ajouter</button></div>
+      <div class="chips"><button class="chip ${ui.fileApt === 'all' ? 'on' : ''}" data-act="filesApt" data-id="all">Tous</button>${Ap.map(a => `<button class="chip ${ui.fileApt === a.id ? 'on' : ''}" data-act="filesApt" data-id="${a.id}"><i class="dot" style="background:${a.color}"></i>${esc(a.name)}</button>`).join('')}</div>
+      <div class="card"><div class="muted small" style="margin-bottom:6px">${list.length} fichier${list.length > 1 ? 's' : ''} · ${sizeLabel(tot)}</div>
+      ${list.map(x => fileLine(x, true)).join('') || '<div class="muted">Aucun justificatif. Ajoutez-les ici, ou directement depuis une dépense, une location ou une facture (📷 / 📎).</div>'}</div>`;
+  }
+  let viewerUrl = null, viewerId = null;
+  function releaseUrl() { if (viewerUrl) { URL.revokeObjectURL(viewerUrl); viewerUrl = null; } }
+  function closeViewer() { releaseUrl(); viewerId = null; $('#viewerRoot').innerHTML = ''; }
+  async function openViewer(id) {
+    const m = S.files.find(x => x.id === id); if (!m) return;
+    const blob = await Files.get(id).catch(() => null);
+    releaseUrl(); viewerId = id;
+    let content;
+    if (!blob) {
+      content = '<p class="muted">Ce fichier vient d’un autre appareil : téléchargement depuis le cloud en cours… Réessayez dans quelques secondes (connexion requise).</p>';
+      if (window.Sync && Sync.syncFiles) Sync.syncFiles();
+    } else {
+      viewerUrl = URL.createObjectURL(blob);
+      content = m.mime === 'application/pdf'
+        ? `<iframe src="${viewerUrl}" style="width:100%;height:60vh;border:1px solid var(--line);border-radius:10px"></iframe><p class="small muted">Aperçu vide (iPhone) ? Touchez « Ouvrir ».</p>`
+        : `<img src="${viewerUrl}" style="max-width:100%;border-radius:10px" alt="">`;
+    }
+    $('#viewerRoot').innerHTML = `<div class="ov" data-act="viewerOv"><div class="sheet"><div class="sheet-h"><h2>${esc(m.name)}</h2><button class="icon-btn" data-act="closeViewer" aria-label="Fermer">✕</button></div>
+      <div class="sheet-b">${content}<div class="row wrap" style="margin-top:10px">${blob ? '<button class="btn" data-act="openFile">Ouvrir</button><button class="btn" data-act="dlFile">Télécharger</button><button class="btn" data-act="shareFile">Partager</button>' : ''}<button class="btn" data-act="renameFile">Renommer</button><button class="btn danger" data-act="delFile">Supprimer</button></div>
+      <div class="muted small" style="margin-top:8px">${esc(ownerLabel(m))} · ${fdate(m.date)}</div></div></div></div>`;
+  }
+  const filesApi = {
+    all: () => S.files || [],
+    markRemote: (id, n) => { const m = S.files.find(x => x.id === id); if (m) { m.remote = true; m.chunks = n; m.updatedAt = Date.now(); save(); } },
+    clearRemote: id => { const m = S.files.find(x => x.id === id); if (m) { m.remote = false; m.updatedAt = Date.now(); save(); } },
+    downloaded: id => { if (viewerId === id) openViewer(id); refreshAtt(); }
+  };
 
   /* ---------- Modales ---------- */
   function openModal(title, body) {
@@ -601,10 +770,53 @@
     devisToFacture: d => {
       const q = S.documents.find(x => x.id === d.id); if (!q) return;
       closeModal(true);
-      docForm(null, { type: 'facture', aptId: q.aptId, bookingId: q.bookingId, client: q.client, lines: q.lines, vat: q.vat, notes: q.notes });
+      docForm(null, { type: 'facture', aptId: q.aptId, bookingId: q.bookingId, client: q.client, lines: q.lines, vat: q.vat, notes: q.notes, depositPct: 0, payments: (q.payments || []).filter(p => p.kind !== 'caution') });
     },
-    markPaid: d => { const q = S.documents.find(x => x.id === d.id); if (q) { q.status = q.type === 'devis' ? 'accepté' : 'payé'; upsert('documents', q); closeModal(true); viewDoc(q.id); rerenderBg(); } },
+    markPaid: d => {
+      const q = S.documents.find(x => x.id === d.id); if (!q) return;
+      if (q.type === 'devis') q.status = 'accepté';
+      else {
+        const rest = docTotals(q).ttc - L.paySum(q);
+        if (rest > 0.005) q.payments = (q.payments || []).concat([{ id: uid(), date: L.today(), amount: r2(rest), kind: 'solde', method: 'Virement' }]);
+        q.status = 'payé';
+      }
+      upsert('documents', q); closeModal(true); viewDoc(q.id); rerenderBg();
+    },
     printDoc: () => window.print(),
+    addPay: d => {
+      const f = $('form[data-form="booking"]') || $('form[data-form="doc"]'); if (!f) return;
+      const t = formTotals(f); let amount = '';
+      if (d.kind === 'solde') amount = r2(Math.max(0, t.total - t.paid));
+      else if (d.kind === 'acompte' && t.paid === 0 && t.total > 0) amount = r2(t.total * 0.3);
+      else if (d.kind === 'paiement') amount = r2(Math.max(0, t.total - t.paid)) || '';
+      $('#pays').insertAdjacentHTML('beforeend', payRow({ kind: d.kind, amount }));
+      updatePaySum();
+    },
+    delPay: (d, el) => { el.closest('.pay').remove(); updatePaySum(); },
+    docsView: d => { ui.docsView = d.id; render(); },
+    filesApt: d => { ui.fileApt = d.id; render(); },
+    newFile: () => {
+      const sid = uid();
+      openModal('Nouveau justificatif', `<form data-form="noop"><label class="f">Appartement concerné<select name="aptId"><option value="">Aucun / général</option>${apts().map(a => `<option value="${a.id}" ${ui.fileApt === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+        ${attBlock('free', sid)}<p class="muted small">Factures de travaux, quittances, reçus, assurances… en photo ou PDF.</p></form>`);
+    },
+    viewFile: d => openViewer(d.id),
+    closeViewer: () => closeViewer(),
+    viewerOv: (d, el, ev) => { if (ev.target === el) closeViewer(); },
+    openFile: () => { if (viewerUrl) window.open(viewerUrl, '_blank'); },
+    dlFile: async () => { const m = S.files.find(x => x.id === viewerId), b = await Files.get(viewerId); if (m && b) download(m.name, b, m.mime); },
+    shareFile: async () => {
+      const m = S.files.find(x => x.id === viewerId), b = await Files.get(viewerId); if (!m || !b) return;
+      const file = new File([b], m.name, { type: m.mime });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: m.name }); } catch (e) { /* annulé */ } }
+      else toast('Partage indisponible ici : utilisez Télécharger');
+    },
+    renameFile: () => { const m = S.files.find(x => x.id === viewerId); if (!m) return; const n = prompt('Nom du fichier', m.name); if (n && n.trim()) { m.name = n.trim(); upsert('files', m); openViewer(m.id); refreshAtt(); } },
+    delFile: async () => {
+      const m = S.files.find(x => x.id === viewerId); if (!m || !confirm('Supprimer ce justificatif ?')) return;
+      remove('files', m.id); try { await Files.del(m.id); } catch (e) { /* ignore */ }
+      closeViewer(); refreshAtt(); toast('Justificatif supprimé'); if (window.Sync && Sync.syncFiles) Sync.syncFiles();
+    },
     addLine: () => { $('#lines').insertAdjacentHTML('beforeend', lineRow({ qty: 1 })); },
     delLine: (d, el) => { el.closest('.ln').remove(); updateDocTotal(); },
     closeModal: () => closeModal(),
@@ -614,7 +826,7 @@
     wipe: () => { if (confirm('Effacer TOUTES les données de cet appareil ?') && confirm('Vraiment tout effacer ?')) { S = blank(); S.settings.updatedAt = Date.now(); save(); render(); } },
     install: async () => { if (deferredInstall) { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; render(); } },
     refreshHolidays: async () => { try { const n = await H.refresh(); toast('Vacances mises à jour (' + n + ' périodes)'); render(); } catch (e) { toast('Mise à jour impossible (hors ligne ?)'); } },
-    syncNow: () => { Sync.schedulePush(); toast('Synchronisation lancée'); },
+    syncNow: () => { Sync.schedulePush(); Sync.syncFiles(); toast('Synchronisation lancée'); },
     signOut: async () => { await Sync.signOut(); render(); },
     resetFb: () => { if (confirm('Supprimer la configuration Firebase de cet appareil ?')) { Sync.setConfig(null); location.reload(); } }
   };
@@ -627,9 +839,13 @@
   document.addEventListener('input', e => {
     const f = e.target.closest('form'); if (!f) return;
     if (f.dataset.form === 'booking') updateNights();
-    if (f.dataset.form === 'doc') updateDocTotal();
+    if (f.dataset.form === 'doc') { updateDocTotal(); updatePaySum(); }
   });
   document.addEventListener('change', e => {
+    if (e.target.dataset && e.target.dataset.att) {
+      const box = e.target.closest('fieldset').querySelector('#att'), list = Array.from(e.target.files || []);
+      e.target.value = ''; if (box && list.length) addFiles(list, box); return;
+    }
     if (e.target.id === 'importFile') {
       const file = e.target.files[0]; if (!file) return;
       const r = new FileReader();
@@ -648,6 +864,7 @@
 
   const num0 = v => (v === '' || v == null ? '' : num(v));
   const forms = {
+    noop() { },
     apt(fd, f) {
       const old = aptById(f.dataset.id) || { id: uid() };
       const a = Object.assign({}, old, {
@@ -664,31 +881,34 @@
     booking(fd, f) {
       const start = fd.get('start'), end = fd.get('end');
       if (!(end > start)) { toast('Le départ doit être après l’arrivée'); return; }
-      const id = f.dataset.id || uid(), aptId = fd.get('aptId'), status = fd.get('status');
+      const id = f.dataset.id || f.dataset.newid || uid(), aptId = fd.get('aptId'), status = fd.get('status');
       const clash = L.alive(S.bookings).find(b => b.id !== id && b.aptId === aptId && b.status !== 'option' && status !== 'option' && b.start < end && b.end > start);
       if (clash && !confirm(`Chevauchement avec une autre réservation (${fshort(clash.start)} → ${fshort(clash.end)}). Enregistrer quand même ?`)) return;
       const old = bookingById(id) || {};
       upsert('bookings', Object.assign({}, old, {
         id, aptId, start, end, status, guest: fd.get('guest'), platform: fd.get('platform'),
-        gross: num(fd.get('gross')), fees: num(fd.get('fees')), cleaning: num(fd.get('cleaning')), taxeSejour: num(fd.get('taxeSejour')), notes: fd.get('notes')
+        payments: readPays(f), gross: num(fd.get('gross')), fees: num(fd.get('fees')), cleaning: num(fd.get('cleaning')), taxeSejour: num(fd.get('taxeSejour')), notes: fd.get('notes')
       }));
       ui.month = { y: +start.slice(0, 4), m: +start.slice(5, 7) - 1 };
       toast('Location enregistrée'); modalDone();
     },
     expense(fd, f) {
-      const id = f.dataset.id || uid(), old = S.expenses.find(x => x.id === id) || {};
+      const id = f.dataset.id || f.dataset.newid || uid(), old = S.expenses.find(x => x.id === id) || {};
       upsert('expenses', Object.assign({}, old, { id, date: fd.get('date'), amount: num(fd.get('amount')), aptId: fd.get('aptId'), cat: fd.get('cat'), label: fd.get('label'), supplier: fd.get('supplier') }));
       ui.year = +fd.get('date').slice(0, 4);
       toast('Dépense enregistrée'); modalDone();
     },
     doc(fd, f) {
-      const id = f.dataset.id || uid(), old = S.documents.find(x => x.id === id) || {};
+      const id = f.dataset.id || f.dataset.newid || uid(), old = S.documents.find(x => x.id === id) || {};
       const { lines, vat } = readDocForm(f);
       if (!lines.length) { toast('Ajoutez au moins une ligne'); return; }
       const type = fd.get('type'), date = fd.get('date');
+      const pays = readPays(f), paid = pays.filter(p => p.kind !== 'caution').reduce((s, p) => s + p.amount, 0), ttc = docTotals({ lines, vat }).ttc;
+      let status = fd.get('status');
+      if (type === 'facture' && pays.length && ['brouillon', 'envoyé', 'partiel', 'payé'].includes(status)) status = paid >= ttc - 0.005 && ttc > 0 ? 'payé' : paid > 0 ? 'partiel' : status;
       const number = old.number && old.type === type && old.date.slice(0, 4) === date.slice(0, 4) ? old.number : nextNumber(type, date);
       upsert('documents', Object.assign({}, old, {
-        id, type, date, number, aptId: fd.get('aptId'), bookingId: old.bookingId || '', status: fd.get('status'), vat, notes: fd.get('notes'), lines,
+        id, type, date, number, aptId: fd.get('aptId'), bookingId: old.bookingId || '', status, vat, depositPct: num(fd.get('depositPct')), payments: pays, notes: fd.get('notes'), lines,
         client: { name: fd.get('cname'), address: fd.get('caddr'), email: fd.get('cmail') }
       }));
       toast('Document enregistré'); $('#modalRoot').innerHTML = ''; modalOpen = false; ui.tab = 'docs'; render(); viewDoc(id);
@@ -696,7 +916,8 @@
     owner(fd) {
       S.settings = Object.assign({}, S.settings, {
         owner: { name: fd.get('name'), address: fd.get('address'), siret: fd.get('siret'), phone: fd.get('phone'), email: fd.get('email'), iban: fd.get('iban') },
-        colorMode: fd.get('colorMode'), tmi: num(fd.get('tmi')), ps: num(fd.get('ps')), updatedAt: Date.now()
+        colorMode: fd.get('colorMode'), tmi: num(fd.get('tmi')), ps: num(fd.get('ps')), updatedAt: Date.now(),
+        otherIncome: num(fd.get('otherIncome')), ssiRate: num(fd.get('ssiRate')), accReal: num(fd.get('accReal')), corpCost: num(fd.get('corpCost')), payout: num(fd.get('payout'))
       });
       save(); toast('Réglages enregistrés'); render();
     },
@@ -727,11 +948,12 @@
   async function start() {
     H.init();
     if (!S.settings || typeof S.settings !== 'object') S.settings = blank().settings;
+    if (S.settings.ps === 17.2) S.settings.ps = 18.6; // CSG relevée en 2026 (LFSS 2026)
     Sync.onStatus(setBadge);
     Sync.init({
       get: () => S,
       set: s => { S = Object.assign(blank(), s); persist(); render(); },
-      merge: L.merge, sig: L.sig
+      merge: L.merge, sig: L.sig, files: filesApi
     });
     render();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });

@@ -1,7 +1,7 @@
 /* Service worker : application utilisable hors ligne. */
-const VERSION = 'locatif-v1';
+const VERSION = 'locatif-v2';
 const SHELL = [
-  './', 'index.html', 'style.css', 'app.js', 'logic.js', 'holidays.js', 'sync.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'app.js', 'logic.js', 'holidays.js', 'files.js', 'sync.js', 'manifest.webmanifest',
   'vendor/chart.umd.js', 'vendor/firebase-app-compat.js', 'vendor/firebase-auth-compat.js', 'vendor/firebase-firestore-compat.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png'
 ];
 

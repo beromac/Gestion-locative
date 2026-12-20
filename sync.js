@@ -90,6 +90,7 @@
       if (api.sig(merged) !== api.sig(local)) api.set(merged);
       if (!remote || api.sig(merged) !== api.sig(remote)) push();
       else setStatus('ok');
+      setTimeout(() => Sync.syncFiles(), 400);
     }, err => setStatus('error', frError(err)));
   }
   function stop() { if (unsub) { unsub(); unsub = null; } ref = null; clearTimeout(timer); }
@@ -102,13 +103,67 @@
     if (payload.length > 950000) { setStatus('error', 'Données trop volumineuses pour la synchronisation (limite 1 Mo).'); return Promise.resolve(); }
     setStatus('syncing');
     return ref.set({ payload, updatedAt: root.firebase.firestore.FieldValue.serverTimestamp() })
-      .then(() => setStatus(navigator.onLine ? 'ok' : 'offline'))
+      .then(() => { setStatus(navigator.onLine ? 'ok' : 'offline'); Sync.syncFiles(); })
       .catch(err => setStatus('error', frError(err)));
   }
   Sync.schedulePush = function () {
     if (!ref) return;
     clearTimeout(timer);
     timer = setTimeout(push, 700);
+  };
+
+  /* ----- Justificatifs : fichiers découpés en morceaux dans users/{uid}/blobs ----- */
+  const CH = 700000;
+  const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  const blobToB64 = blob => new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1] || '');
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(blob);
+  });
+  let fbusy = false, fagain = false;
+  Sync.syncFiles = async function () {
+    if (!ref || !navigator.onLine || !root.Files || !Sync.api || !Sync.api.files) return;
+    if (fbusy) { fagain = true; return; }
+    fbusy = true;
+    try {
+      const F = root.Files, api = Sync.api.files;
+      const col = Sync.db.collection('users').doc(Sync.user.uid).collection('blobs');
+      for (const m of api.all().slice()) {
+        const has = await F.has(m.id);
+        if (m.deleted) {
+          if (has) await F.del(m.id);
+          if (m.remote && m.chunks) {
+            const b = Sync.db.batch();
+            for (let i = 0; i < m.chunks; i++) b.delete(col.doc(m.id + '_' + i));
+            await timeout(b.commit(), 30000);
+            api.clearRemote(m.id);
+          }
+          continue;
+        }
+        if (!m.remote && has) {
+          const b64 = await blobToB64(await F.get(m.id));
+          const n = Math.max(1, Math.ceil(b64.length / CH)), b = Sync.db.batch();
+          for (let i = 0; i < n; i++) b.set(col.doc(m.id + '_' + i), { f: m.id, i, n, d: b64.slice(i * CH, (i + 1) * CH) });
+          await timeout(b.commit(), 60000);
+          api.markRemote(m.id, n);
+        } else if (m.remote && !has && m.chunks) {
+          let b64 = '';
+          for (let i = 0; i < m.chunks; i++) {
+            const s = await timeout(col.doc(m.id + '_' + i).get(), 30000);
+            if (!s.exists) throw new Error('morceau manquant');
+            b64 += s.data().d;
+          }
+          const blob = await (await fetch('data:' + (m.mime || 'application/octet-stream') + ';base64,' + b64)).blob();
+          await F.put(m.id, blob);
+          api.downloaded(m.id);
+        }
+      }
+    } catch (e) { /* nouvel essai à la prochaine synchronisation */ }
+    finally {
+      fbusy = false;
+      if (fagain) { fagain = false; setTimeout(() => Sync.syncFiles(), 500); }
+    }
   };
 
   Sync.signUp = (email, pw) => Sync.auth.createUserWithEmailAndPassword(email, pw).catch(e => { throw new Error(frError(e)); });
